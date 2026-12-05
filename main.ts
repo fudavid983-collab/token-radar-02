@@ -26,7 +26,8 @@ try {
 
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'board.json'), JSON.stringify({ rows: board }) + '\n');
-  writeFileSync(join(out, 'data.js'), `window.RADAR=${JSON.stringify(radar)};\n`);
+  const dashboardData = `window.RADAR=${JSON.stringify(radar)};\n`;
+  writeFileSync(join(out, 'data.js'), dashboardData);
   const root = fileURLToPath(new URL('.', import.meta.url));
   for (const directory of ['dashboard', 'screenshots']) {
     cpSync(join(root, directory), join(out, directory), {
@@ -34,6 +35,9 @@ try {
       filter: (source) => !basename(source).startsWith('.'),
     });
   }
+  const dataDirectory = join(out, 'dashboard', 'runtime');
+  mkdirSync(dataDirectory, { recursive: true });
+  writeFileSync(join(dataDirectory, 'data.js'), dashboardData);
   const dossier = buildDossier(out, {
     text_max_bytes: 65_536,
     screenshots: { max: 4, max_bytes: 524_288 },

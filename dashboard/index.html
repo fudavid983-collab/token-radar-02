@@ -1,15 +1,56 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar: pre-token protocols ranked by implied value</title>
-<link rel="stylesheet" href="app.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Radar</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="runtime/data.js" defer></script>
+  <script src="app.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#board">Skip to the board</a>
-<main id="board" tabindex="-1" aria-busy="true"></main>
-<script src="../data.js"></script>
-<script src="app.js"></script>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <a class="brand" href="#/"><span aria-hidden="true" class="signal"></span>Token Radar</a>
+      <span id="snapshot" class="snapshot"></span>
+    </div>
+  </header>
+  <main class="frame" id="app">
+    <noscript>Enable JavaScript to view the protocol board.</noscript>
+  </main>
+  <template id="board-view">
+    <section class="intro">
+      <h1>Pre-token protocol board</h1>
+      <p id="floor"></p>
+    </section>
+    <section class="board" aria-label="Protocol rankings">
+      <form class="filters" role="search">
+        <label>Search <input name="q" type="search" placeholder="Protocol, category or chain"></label>
+        <label>Category <select name="category"><option value="">All categories</option></select></label>
+        <label>Chain <select name="chain"><option value="">All chains</option></select></label>
+        <label>Minimum TVL <select name="minTvl"><option value="">Any TVL</option></select></label>
+      </form>
+      <div class="results"><span id="count" role="status"></span><a href="#/">Clear filters</a></div>
+      <div class="table-wrap" role="region" aria-label="Sortable protocol table" tabindex="0">
+        <table>
+          <thead><tr>
+            <th scope="col"><button type="button" data-sort="rank">Rank</button></th>
+            <th scope="col"><button type="button" data-sort="name">Protocol</button></th>
+            <th scope="col"><button type="button" data-sort="category">Category</button></th>
+            <th scope="col"><button type="button" data-sort="chains">Chains</button></th>
+            <th scope="col" class="numeric"><button type="button" data-sort="tvl_usd">TVL</button></th>
+            <th scope="col" class="numeric"><button type="button" data-sort="change_7d">7d change</button></th>
+            <th scope="col" class="numeric"><button type="button" data-sort="implied_value_usd">Implied value</button></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="empty" hidden>No protocols match these filters.</p>
+    </section>
+    <section class="method">
+      <h2>Methodology</h2>
+      <p>We start with the median market-cap-to-TVL ratio of tokenized peers in the same category, or the overall peer median when the category has no usable ratios. We apply that ratio to the protocol's TVL, then adjust for its seven-day TVL growth and time since listing. The resulting implied values are this entry's own estimates.</p>
+    </section>
+  </template>
 </body>
 </html>

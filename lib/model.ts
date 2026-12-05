@@ -23,12 +23,7 @@ export interface Snapshot {
 
 export const BOARD_SIZE = 200;
 const DAY_MS = 86_400_000;
-const excludedCategories = new Set([
-  'Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX',
-]);
-const versionSuffix = /\s(?:v\d+(?:\.\d+)*|\d+(?:\.\d+)+)$/i;
-const excludedWord = /\b(?:wrapped|staked|staking)\b/i;
-const exchangePrefix = /^(?:Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)/i;
+const versionSuffix = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 const adjustments = {
   growth_weight: 0.5,
   growth_floor: -60,
@@ -85,8 +80,7 @@ function selectProtocols(snapshot: Snapshot) {
   });
   const early = [...bySlug.values()]
     .filter((p) => !watchlist.has(p.slug) && p.tvl_usd < snapshot.floor_usd && isPreToken(p)
-      && !excludedCategories.has(p.category ?? '') && !versionSuffix.test(p.name)
-      && !excludedWord.test(p.name) && !exchangePrefix.test(p.name))
+      && p.mcap_usd === null && p.category !== 'CEX' && !versionSuffix.test(p.name))
     .sort(compareTvl)
     .slice(0, BOARD_SIZE - watched.length);
   return [...watched, ...early];

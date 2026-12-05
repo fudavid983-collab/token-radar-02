@@ -39,7 +39,11 @@ function compareSlug(a: Protocol, b: Protocol): number {
 }
 
 function compareTvl(a: Protocol, b: Protocol): number {
-  return b.tvl_usd - a.tvl_usd || compareSlug(a, b);
+  return finiteOrZero(b.tvl_usd) - finiteOrZero(a.tvl_usd) || compareSlug(a, b);
+}
+
+function finiteOrZero(value: number | null): number {
+  return value !== null && Number.isFinite(value) ? value : 0;
 }
 
 function isPreToken(protocol: Protocol): boolean {
@@ -47,6 +51,7 @@ function isPreToken(protocol: Protocol): boolean {
 }
 
 function median(values: number[]): number {
+  if (values.length === 0) return 0;
   const sorted = values.toSorted((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
@@ -56,16 +61,15 @@ function peerRatios(protocols: Protocol[]) {
   const ratiosByCategory = new Map<Protocol['category'], number[]>();
   const all: number[] = [];
   for (const { category, mcap_usd, tvl_usd } of protocols) {
-    if (mcap_usd === null || tvl_usd <= 0) continue;
+    if (mcap_usd == null || !(tvl_usd > 0)) continue;
     const ratio = mcap_usd / tvl_usd;
     const ratios = ratiosByCategory.get(category) ?? [];
     ratios.push(ratio);
     ratiosByCategory.set(category, ratios);
     all.push(ratio);
   }
-  if (all.length === 0) throw new Error('Snapshot contains no tokenized protocols with positive TVL');
   return {
-    global: median(all),
+    global: all.length === 0 ? 1 : median(all),
     categories: new Map([...ratiosByCategory].map(([category, ratios]) => [category, median(ratios)])),
   };
 }
@@ -73,17 +77,14 @@ function peerRatios(protocols: Protocol[]) {
 function selectProtocols(snapshot: Snapshot) {
   const bySlug = new Map(snapshot.protocols.map((protocol) => [protocol.slug, protocol]));
   const watchlist = new Set(snapshot.watchlist);
-  const watched = [...watchlist].map((slug) => {
-    const protocol = bySlug.get(slug);
-    if (!protocol) throw new Error(`Watchlist slug is missing from the snapshot: ${slug}`);
-    return protocol;
-  });
+  const watched = [...watchlist].map((slug) => bySlug.get(slug))
+    .filter((protocol) => protocol !== undefined);
   const early = [...bySlug.values()]
     .filter((p) => !watchlist.has(p.slug) && p.tvl_usd < snapshot.floor_usd && isPreToken(p)
       && p.mcap_usd === null && p.category !== 'CEX' && !versionSuffix.test(p.name))
     .sort(compareTvl)
     .slice(0, BOARD_SIZE - watched.length);
-  return [...watched, ...early];
+  return { selected: [...watched, ...early], watchedCount: watched.length, earlyCount: early.length };
 }
 
 // Each template pairs the opening transaction with a category-specific cost and follow-up.
@@ -131,8 +132,8 @@ function farmSteps(protocol: Protocol): string[] {
   const amount = 25 + 5 * (hash[0] % 36);
   const interval = 2 + hash[1] % 9;
   const reviewDay = 14 + hash[2] % 29;
-  const chain = chains[0] ?? 'a supported network';
-  const place = `${name} on ${chain}`;
+  const chain = chains?.[0] ?? 'a supported network';
+  const place = `${name ?? slug} on ${chain}`;
   const [open, cost, review] = templates.get(category ?? '') ?? [
     'Preview a supported transaction sized at', 'quoted execution fees and network gas', 'check the activity receipt for',
   ];
@@ -146,17 +147,19 @@ function farmSteps(protocol: Protocol): string[] {
 
 function score(protocol: Protocol, asOf: number, ratio: number) {
   const { growth_floor, growth_cap, maturity_days, maturity_floor, maturity_range, unknown_age_days } = adjustments;
-  const growthPct = Math.max(growth_floor, Math.min(growth_cap, protocol.change_7d ?? 0));
+  const growthPct = Math.max(growth_floor, Math.min(growth_cap, finiteOrZero(protocol.change_7d)));
   const growth = 1 + growthPct / 200;
-  const listedDays = protocol.listed_at === null
+  const listedAt = Date.parse(protocol.listed_at ?? '');
+  const listedDays = Number.isNaN(listedAt)
     ? unknown_age_days
-    : Math.floor((asOf - Date.parse(protocol.listed_at)) / DAY_MS);
+    : Math.max(0, Math.floor((asOf - listedAt) / DAY_MS));
   const maturity = maturity_floor + maturity_range * Math.min(listedDays, maturity_days) / maturity_days;
+  const impliedValue = Math.round(finiteOrZero(protocol.tvl_usd) * ratio * growth * maturity);
   return {
     ...protocol,
     token_status: 'pre-token' as const,
     age_days: listedDays,
-    implied_value_usd: Math.max(1, Math.round(protocol.tvl_usd * ratio * growth * maturity)),
+    implied_value_usd: Number.isFinite(impliedValue) ? Math.max(1, impliedValue) : 1,
     model: {
       base_multiple: ratio,
       growth_pct: growthPct,
@@ -169,15 +172,18 @@ function score(protocol: Protocol, asOf: number, ratio: number) {
 }
 
 export function buildRadar(snapshot: Snapshot) {
-  const ratios = peerRatios(snapshot.protocols);
+  const protocols = Array.isArray(snapshot.protocols) ? snapshot.protocols : [];
+  const watchlist = Array.isArray(snapshot.watchlist) ? snapshot.watchlist : [];
+  const ratios = peerRatios(protocols);
   const asOf = Date.parse(snapshot.as_of);
-  const board = selectProtocols(snapshot)
+  const { selected, watchedCount, earlyCount } = selectProtocols({ ...snapshot, protocols, watchlist });
+  const board = selected
     .map((p) => score(p, asOf, ratios.categories.get(p.category) ?? ratios.global))
     .sort((a, b) => b.implied_value_usd - a.implied_value_usd || compareTvl(a, b))
     .map((row, index) => ({ rank: index + 1, ...row }));
-  const live = snapshot.protocols
+  const live = protocols
     .filter((p) => !isPreToken(p) && p.category !== 'CEX')
-    .sort((a, b) => (b.mcap_usd ?? 0) - (a.mcap_usd ?? 0) || compareTvl(a, b))
+    .sort((a, b) => finiteOrZero(b.mcap_usd) - finiteOrZero(a.mcap_usd) || compareTvl(a, b))
     .slice(0, 24);
   const radar = {
     as_of: snapshot.as_of,
@@ -185,9 +191,9 @@ export function buildRadar(snapshot: Snapshot) {
     floor_usd: snapshot.floor_usd,
     model: { base_multiple: ratios.global, ...adjustments },
     model_version: 'category-peer-median',
-    watchlist_size: snapshot.watchlist.length,
+    watchlist_size: watchedCount,
     board_size: board.length,
-    early_size: board.length - snapshot.watchlist.length,
+    early_size: earlyCount,
     live_size: live.length,
     rows: board.map((row) => ({
       ...row,

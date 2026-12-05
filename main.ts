@@ -13,7 +13,14 @@ function option(flag: string, fallback: string): string {
   return args.find((arg) => arg.startsWith(`${flag}=`))?.slice(flag.length + 1) ?? fallback;
 }
 
-function makeOutputsReadable(directory: string): void {
+function makeOutputsReadable(directory: string, includeRoot = false): void {
+  if (includeRoot) {
+    try {
+      chmodSync(directory, 0o755);
+    } catch {
+      // Continue with the remaining outputs when chmod is unavailable.
+    }
+  }
   try {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
@@ -47,10 +54,12 @@ try {
   writeFileSync(join(out, 'data.js'), dashboardData);
   const root = fileURLToPath(new URL('.', import.meta.url));
   for (const directory of ['dashboard', 'screenshots']) {
-    cpSync(join(root, directory), join(out, directory), {
+    const destination = join(out, directory);
+    cpSync(join(root, directory), destination, {
       recursive: true,
       filter: (source) => !basename(source).startsWith('.'),
     });
+    makeOutputsReadable(destination, true);
   }
   const dataDirectory = join(out, 'dashboard', 'runtime');
   mkdirSync(dataDirectory, { recursive: true });

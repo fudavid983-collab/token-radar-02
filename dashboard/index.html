@@ -30,7 +30,7 @@
         <label>Chain <select name="chain"><option value="">All chains</option></select></label>
         <label>Minimum TVL <select name="minTvl"><option value="">Any TVL</option></select></label>
       </form>
-      <div class="results"><span id="count" role="status"></span><a href="#/">Clear filters</a></div>
+      <div class="results"><span id="count" role="status"></span><a href="#/">Reset filters and sort</a></div>
       <div class="table-wrap" role="region" aria-label="Sortable protocol table" tabindex="0">
         <table>
           <thead><tr>
@@ -49,7 +49,8 @@
     </section>
     <section class="method">
       <h2>Methodology</h2>
-      <p>We start with the median market-cap-to-TVL ratio of tokenized peers in the same category, or the overall peer median when the category has no usable ratios. We apply that ratio to the protocol's TVL, then adjust for its seven-day TVL growth and time since listing. The resulting implied values are this entry's own estimates.</p>
+      <p>Eligible watchlist entries have priority. We estimate every eligible protocol below the TVL floor before filling the remaining slots. The board ranks up to 200 protocols by implied value, with higher TVL first for tied estimates and unavailable estimates last.</p>
+      <p>We start with the median market-cap-to-TVL ratio of tokenized peers in the same category, then use the overall peer median or a 1× default when needed. We apply the ratio to TVL and adjust for seven-day TVL growth and tracking age.</p>
     </section>
   </template>
 </body>

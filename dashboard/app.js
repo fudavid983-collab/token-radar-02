@@ -1,12 +1,36 @@
 ﻿'use strict';
 
-const data = window.RADAR;
+const data = readBoard(window.RADAR);
 const app = document.querySelector('#app');
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const compactMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2 });
 const factor = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 });
 const collator = new Intl.Collator('en-US', { sensitivity: 'base', numeric: true });
 let boardHash = '#/';
+
+function readBoard(raw) {
+  if (!Array.isArray(raw?.rows) || typeof raw.as_of !== 'string' || !Number.isFinite(Date.parse(raw.as_of))
+      || !Number.isFinite(raw.floor_usd)) return null;
+  const seen = new Set();
+  const rows = [];
+  for (const row of raw.rows) {
+    if (typeof row?.slug !== 'string' || !row.slug || !row.slug.isWellFormed() || seen.has(row.slug)
+        || typeof row.name !== 'string' || !Number.isInteger(row.rank) || row.rank < 1
+        || !Number.isFinite(row.tvl_usd) || row.tvl_usd <= 0) continue;
+    seen.add(row.slug);
+    rows.push({
+      ...row,
+      category: typeof row.category === 'string' ? row.category : null,
+      chains: Array.isArray(row.chains) ? row.chains.filter((chain) => typeof chain === 'string') : [],
+      change_7d: Number.isFinite(row.change_7d) ? row.change_7d : null,
+      implied_value_usd: Number.isFinite(row.implied_value_usd) ? row.implied_value_usd : null,
+      model: row.model ?? {},
+      farm_steps: Array.isArray(row.farm_steps) ? row.farm_steps.filter((step) => typeof step === 'string') : [],
+    });
+  }
+  if (!rows.length && raw.rows.length) return null;
+  return { ...raw, rows, skippedRows: raw.rows.length - rows.length };
+}
 
 function node(tag, content, attributes = {}) {
   const element = document.createElement(tag);
@@ -16,7 +40,7 @@ function node(tag, content, attributes = {}) {
 }
 
 function percent(value) {
-  return value == null ? 'Unavailable' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
+  return Number.isFinite(value) ? `${value > 0 ? '+' : ''}${value.toFixed(2)}%` : 'Unavailable';
 }
 
 function category(row) {
@@ -38,11 +62,13 @@ function compare(a, b, direction) {
 
 function boardRow(row, maximum) {
   const chain = node('span', node('span', chainLabel(row), { class: 'chain-names' }), { class: 'chain-list', title: chainLabel(row) });
-  const meter = node('meter', [], { min: 0, max: maximum, value: row.implied_value_usd, 'aria-hidden': 'true' });
-  const value = node('span', [meter, compactMoney.format(row.implied_value_usd)], { class: 'value', title: money.format(row.implied_value_usd) });
+  const value = Number.isFinite(row.implied_value_usd) ? node('span', [
+    node('meter', [], { min: 0, max: maximum, value: row.implied_value_usd, 'aria-hidden': 'true' }),
+    compactMoney.format(row.implied_value_usd),
+  ], { class: 'value', title: money.format(row.implied_value_usd) }) : 'Unavailable';
   return node('tr', [
     node('td', String(row.rank), { class: 'rank' }),
-    node('td', node('a', row.name, { class: 'protocol', href: '#/protocol/' + encodeURIComponent(row.slug) })),
+    node('td', node('a', row.name, { class: 'protocol', href: '#/protocol/' + encodeURIComponent(row.slug) + boardHash.slice(2) })),
     node('td', category(row)),
     node('td', chain, { class: 'muted' }),
     node('td', compactMoney.format(row.tvl_usd), { class: 'numeric', title: money.format(row.tvl_usd) }),
@@ -54,8 +80,13 @@ function boardRow(row, maximum) {
 function renderBoard(query) {
   const template = document.querySelector('#board-view');
   app.replaceChildren(template.content.cloneNode(true));
-  app.querySelector('#floor').textContent =
-    `Watchlist floor ${money.format(data.floor_usd)} TVL · ${data.watchlist_size} watchlist protocols and ${data.early_size} below the floor.`;
+  const coverage = data.board_status === 'short' && Number.isInteger(data.target_size)
+    ? `Only ${data.rows.length} of ${data.target_size} slots filled. ` : '';
+  const summary = Number.isInteger(data.watchlist_size) && Number.isInteger(data.early_size)
+    ? `${data.watchlist_size} watchlist protocols and ${data.early_size} other protocols below ${money.format(data.floor_usd)} TVL.`
+    : `TVL floor ${money.format(data.floor_usd)}.`;
+  app.querySelector('#floor').textContent = coverage + summary;
+  if (data.skippedRows) app.querySelector('.intro').append(node('p', `Skipped ${data.skippedRows} invalid protocol rows.`));
 
   const form = app.querySelector('form');
   const fields = [...form.elements];
@@ -76,8 +107,10 @@ function renderBoard(query) {
     row,
     text: [row.name, row.slug, category(row), ...row.chains].join(' ').toLowerCase(),
   }));
-  let sortKey = 'rank';
-  let direction = 1;
+  const requestedSort = params.get('sort');
+  let sortKey = buttons.some((button) => button.dataset.sort === requestedSort) ? requestedSort : 'rank';
+  let direction = sortKey === requestedSort && params.get('dir') === 'desc' ? -1 : 1;
+  if (!data.rows.length) empty.textContent = 'No eligible protocols in this snapshot.';
 
   function updateRows() {
     const term = q.value.trim().toLowerCase();
@@ -104,20 +137,26 @@ function renderBoard(query) {
     }
   }
 
-  form.addEventListener('submit', (event) => event.preventDefault());
-  form.addEventListener('input', () => {
-    const filters = new URLSearchParams();
-    for (const field of fields) if (field.value) filters.set(field.name, field.value);
-    boardHash = filters.size ? '#/?' + filters : '#/';
+  function saveBoardState() {
+    const state = new URLSearchParams();
+    for (const field of fields) if (field.value) state.set(field.name, field.value);
+    if (sortKey !== 'rank' || direction !== 1) {
+      state.set('sort', sortKey);
+      state.set('dir', direction === -1 ? 'desc' : 'asc');
+    }
+    boardHash = state.size ? '#/?' + state : '#/';
     history.replaceState(null, '', boardHash);
     updateRows();
-  });
+  }
+
+  form.addEventListener('submit', (event) => event.preventDefault());
+  form.addEventListener('input', saveBoardState);
   for (const button of buttons) {
     button.addEventListener('click', () => {
       const key = button.dataset.sort;
       direction = sortKey === key ? -direction : (['tvl_usd', 'change_7d', 'implied_value_usd'].includes(key) ? -1 : 1);
       sortKey = key;
-      updateRows();
+      saveBoardState();
     });
   }
   updateRows();
@@ -130,31 +169,40 @@ function stats(entries, className) {
 
 function renderDetail(row) {
   const model = row.model;
+  const peerSources = { category: 'Category median', global: 'Global median', default: 'Default multiple' };
+  const estimate = row.implied_value_usd === null
+    ? (row.model.valuation_status === 'overflow' ? 'Unavailable (outside numeric range)' : 'Unavailable')
+    : money.format(row.implied_value_usd);
+  const multiple = (value) => Number.isFinite(value) ? factor.format(value) + '×' : 'Unavailable';
   const intro = node('section', [
     node('h1', row.name),
     node('p', `Rank ${row.rank} of ${data.rows.length} · ${category(row)}`),
   ], { class: 'intro' });
   const valuation = node('section', [
-    node('div', [node('h2', 'Implied value'), node('strong', money.format(row.implied_value_usd), { class: 'estimate' })], { class: 'valuation' }),
+    node('div', [node('h2', 'Implied value'), node('strong', estimate, { class: 'estimate' })], { class: 'valuation' }),
     node('p', 'TVL × peer ratio × growth factor × maturity factor', { class: 'muted formula' }),
     stats([
       ['TVL', money.format(row.tvl_usd)],
-      ['Peer ratio', factor.format(model.base_multiple) + '×'],
-      ['Growth factor', factor.format(model.growth_multiplier) + '×'],
-      ['Maturity factor', factor.format(model.maturity_multiplier) + '×'],
+      ['Peer ratio', multiple(model.base_multiple)],
+      ['Peer source', Object.hasOwn(peerSources, model.peer_source) ? peerSources[model.peer_source] : 'Unavailable'],
+      ['Peer samples', Number.isInteger(model.peer_count) ? String(model.peer_count) : 'Unavailable'],
+      ['Growth factor', multiple(model.growth_multiplier)],
+      ['Maturity factor', multiple(model.maturity_multiplier)],
     ], 'factors'),
   ], { class: 'panel' });
   const protocolStats = node('section', [
     node('h2', 'Protocol stats'),
     stats([
       ['7d TVL change', percent(row.change_7d)],
-      ['Listing age', row.listed_at ? `${row.age_days} days` : `${row.age_days} days (model default)`],
+      ['Listing age', Number.isFinite(row.age_days) ? `${row.age_days} days${row.listed_at ? '' : ' (model default)'}` : 'Unavailable'],
       ['Chains', chainLabel(row)],
     ], 'stats'),
   ], { class: 'panel' });
   const steps = node('section', [
-    node('h2', 'Farm plan'),
-    node('ol', row.farm_steps.map((step) => node('li', step)), { class: 'steps' }),
+    node('h2', row.farm_plan_status === 'general_guidance' ? 'General trial checklist' : 'Farm plan'),
+    row.farm_steps.length ? node('p', 'Route verification is unavailable for this protocol.', { class: 'muted' }) : '',
+    row.farm_steps.length ? node('ol', row.farm_steps.map((step) => node('li', step)), { class: 'steps' })
+      : node('p', 'Farm plan unavailable.'),
   ], { class: 'panel' });
   app.replaceChildren(node('article', [
     node('a', '← Back to board', { href: boardHash }),
@@ -167,7 +215,9 @@ function route() {
   let row;
   if (hash.startsWith('#/protocol/')) {
     try {
-      const slug = decodeURIComponent(hash.slice('#/protocol/'.length));
+      const [encodedSlug, query] = hash.slice('#/protocol/'.length).split('?', 2);
+      if (query !== undefined) boardHash = query ? '#/?' + query : '#/';
+      const slug = decodeURIComponent(encodedSlug);
       row = data.rows.find((item) => item.slug === slug);
     } catch (error) {
       if (!(error instanceof URIError)) throw error;

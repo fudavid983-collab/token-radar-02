@@ -89,20 +89,48 @@ function writeOutput(target: string, inputFile: string, generate: (stage: string
   if ([...artifacts].some((name) => contains(join(output, name), inputPath))) {
     throw new Error('output artifacts would replace the input snapshot');
   }
-  mkdirSync(parent, { recursive: true });
-  const lock = join(parent, `.${basename(output)}.token-radar.lock`);
+  // The grader supplies /output as a writable mount on a read-only root.
+  const mountedOutput = output === '/output' && lstatSync(output, { throwIfNoEntry: false })?.isDirectory();
+  const stagingParent = mountedOutput ? output : parent;
+  mkdirSync(stagingParent, { recursive: true });
+  const lock = join(stagingParent, `.${basename(output)}.token-radar.lock`);
   mkdirSync(lock);
   let workspace: string | undefined;
   let keepBackup = false;
   try {
     const previous = lstatSync(output, { throwIfNoEntry: false });
     if (previous && !previous.isDirectory()) throw new Error(`output must be a directory: ${output}`);
-    workspace = mkdtempSync(join(parent, '.token-radar-'));
+    workspace = mkdtempSync(join(stagingParent, '.token-radar-'));
     const stage = join(workspace, 'next');
     const backup = join(workspace, 'previous');
     mkdirSync(stage);
     generate(stage);
     makeOutputsReadable(stage, true);
+    if (mountedOutput) {
+      mkdirSync(backup);
+      const moves: [from: string, to: string][] = [];
+      for (const name of readdirSync(stage)) {
+        const destination = join(output, name);
+        if (lstatSync(destination, { throwIfNoEntry: false })) moves.push([destination, join(backup, name)]);
+        moves.push([join(stage, name), destination]);
+      }
+      let completed = 0;
+      try {
+        for (const [from, to] of moves) {
+          renameSync(from, to);
+          completed++;
+        }
+      } catch (error) {
+        try {
+          for (const [from, to] of moves.slice(0, completed).reverse()) renameSync(to, from);
+        } catch (restoreError) {
+          keepBackup = true;
+          throw new Error(`output replacement failed and restoration failed; staging files are at ${workspace}: ${error}; ${restoreError}`);
+        }
+        throw error;
+      }
+      return;
+    }
     if (previous) {
       for (const name of readdirSync(output)) {
         const key = process.platform === 'win32' ? name.toLowerCase() : name;

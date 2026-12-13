@@ -93,14 +93,15 @@ function writeOutput(target: string, inputFile: string, generate: (stage: string
   const mountedOutput = output === '/output' && lstatSync(output, { throwIfNoEntry: false })?.isDirectory();
   const stagingParent = mountedOutput ? output : parent;
   mkdirSync(stagingParent, { recursive: true });
-  const lock = join(stagingParent, `.${basename(output)}.token-radar.lock`);
+  const lock = join(stagingParent, mountedOutput ? '_token-radar-lock' : `.${basename(output)}.token-radar.lock`);
   mkdirSync(lock);
   let workspace: string | undefined;
   let keepBackup = false;
   try {
     const previous = lstatSync(output, { throwIfNoEntry: false });
     if (previous && !previous.isDirectory()) throw new Error(`output must be a directory: ${output}`);
-    workspace = mkdtempSync(join(stagingParent, '.token-radar-'));
+    workspace = mkdtempSync(join(stagingParent, mountedOutput ? '_token-radar-' : '.token-radar-'));
+    if (mountedOutput) makeOutputsReadable(workspace, true);
     const stage = join(workspace, 'next');
     const backup = join(workspace, 'previous');
     mkdirSync(stage);
@@ -202,6 +203,8 @@ try {
       });
     }
     const dashboardDirectory = join(stage, 'dashboard');
+    // cpSync preserves source modes; the grader ships the dashboard read-only.
+    makeOutputsReadable(dashboardDirectory, true);
     const screenshots = validateScreenshots(join(stage, 'screenshots'), caps.screenshots);
     const provenance = {
       snapshot: { sha256: createHash('sha256').update(snapshotBytes).digest('hex'), as_of: radar.as_of, source: radar.source },
